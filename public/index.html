@@ -502,6 +502,7 @@
   .line:last-child { border-bottom:0 } .line:hover { background:var(--hair) }
   .line[aria-pressed=true] { background:var(--ink); color:var(--bg) }
   .seg.wrapseg { flex-wrap:wrap; row-gap:6px }
+  .dirs { margin-bottom:18px } .dirs .note { margin:8px 0 0 } .dirs input { width:100%; margin-top:10px } .dirs input[hidden] { display:none }
   @media (max-width:760px) { .cardwrap { grid-template-columns:1fr } .cardpreview { position:static } }
   /* a popover lives in the browser's top layer, so a toast shows ABOVE an open dialog instead of behind it */
   .toasts { position:fixed; inset:auto 0 24px 0; margin:0 auto; padding:0; border:0; background:none; color:inherit; overflow:visible; pointer-events:none; gap:8px; z-index:50; width:min(92vw,420px) }

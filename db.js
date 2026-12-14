@@ -87,6 +87,8 @@ if (!cols.length) {
 
 /* ---------- community (opt-in sharing of a feeling) ---------- */
 const hasCol = (table, col) => db.prepare(`PRAGMA table_info(${table})`).all().some((c) => c.name === col);
+// Which way the person asked for the explanation to go (see prompts.js). NULL = made before there was a choice.
+if (!hasCol("explanations", "direction")) db.exec("ALTER TABLE explanations ADD COLUMN direction TEXT");
 if (!hasCol("users", "display_name")) db.exec("ALTER TABLE users ADD COLUMN display_name TEXT");
 // The language the person wants AI explanations written in (default 简体中文).
 if (!hasCol("users", "pref_lang")) db.exec("ALTER TABLE users ADD COLUMN pref_lang TEXT");
@@ -227,8 +229,8 @@ export const listSongs = (userId) =>
 
 // The functions below take a song id that the caller has ALREADY verified belongs to the user via getSong().
 export const listExplanations = (songId) => db.prepare("SELECT * FROM explanations WHERE song_id = ? ORDER BY id DESC").all(songId);
-export const addExplanation = (songId, language, provider, model, body) =>
-  db.prepare("INSERT INTO explanations (song_id,language,provider,model,body) VALUES (?,?,?,?,?)").run(songId, language, provider, model, body);
+export const addExplanation = (songId, language, provider, model, body, direction = null) =>
+  db.prepare("INSERT INTO explanations (song_id,language,provider,model,body,direction) VALUES (?,?,?,?,?,?)").run(songId, language, provider, model, body, direction);
 export const deleteExplanation = (userId, id) =>
   db.prepare("DELETE FROM explanations WHERE id = ? AND song_id IN (SELECT id FROM songs WHERE user_id = ?)").run(id, userId);
 
@@ -261,7 +263,7 @@ export function exportAll(userId) {
   const songs = db.prepare("SELECT * FROM songs WHERE user_id = ? ORDER BY id").all(userId);
   return songs.map((s) => ({
     title: s.title, artist: s.artist, album: s.album, year: s.year, cover: s.cover, source: s.source, lyrics: s.lyrics, created_at: s.created_at,
-    explanations: listExplanations(s.id).map(({ language, provider, model, body, created_at }) => ({ language, provider, model, body, created_at })),
+    explanations: listExplanations(s.id).map(({ language, direction, provider, model, body, created_at }) => ({ language, direction, provider, model, body, created_at })),
     perspectives: listPerspectives(s.id).map(({ body, mood, anchor, created_at, updated_at, is_public }) => ({ body, mood, anchor, created_at, updated_at, shared_publicly: !!is_public })),
   }));
 }

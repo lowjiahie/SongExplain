@@ -561,7 +561,7 @@ document.addEventListener("click", async (e) => {
     else if (act === "lyredit") showLyrEdit(true);
     else if (act === "exretry") explain(curSong);
     else if (act === "exkeep" && INTERRUPTED) {
-      await json("POST", `/api/songs/${INTERRUPTED.song.id}/explanations`, { body: INTERRUPTED.partial, language: INTERRUPTED.language });
+      await json("POST", `/api/songs/${INTERRUPTED.song.id}/explanations`, { body: INTERRUPTED.partial, language: INTERRUPTED.language, direction: INTERRUPTED.direction });
       toast("Kept — marked as cut off"); INTERRUPTED = null; LIVE.html = ""; renderSong(curSong.id);
     }
     else if (act === "lyrother") await openLyricChoices();
@@ -1630,6 +1630,11 @@ async function renderSong(id) {
     </nav></div>
 
     <section class="panel col" id="p-explain">
+      <div class="dirs">
+        <div class="seg wrapseg" id="dirseg" role="group" aria-label="Which way to explain it">${DIRS.map((d) => `<button type="button" data-dir="${d.id}" aria-pressed="false">${d.label}</button>`).join("")}</div>
+        <p class="note" id="dirhint"></p>
+        <input id="dirnote" type="text" maxlength="${NOTE_MAX}" autocomplete="off" hidden>
+      </div>
       <div class="toolbar">
         <div class="seg" id="langseg" role="group" aria-label="Explanation language">${LANGS.map((l) => `<button data-lang="${l}" aria-pressed="false">${l}</button>`).join("")}</div>
         <span id="modelslot"></span>
@@ -1705,6 +1710,7 @@ async function renderSong(id) {
   renderModelPicker();
   document.querySelectorAll(".tab").forEach((t) => (t.onclick = () => showTab(t.dataset.tab)));
   setLang(prefLang());
+  setupDirections(id);
   document.querySelectorAll("#langseg button").forEach((b) => (b.onclick = () => setLang(b.dataset.lang)));
   setMood("");
   setDesign("paper");
@@ -1767,7 +1773,7 @@ async function renderSong(id) {
 
   // saved explanations: newest in full, older versions folded away
   const exCard = (e) => `
-    <article class="article"><div class="meta"><span>${esc(e.language)}</span><span>${esc(e.model || e.provider || "")}</span><span>${esc(fmtDate(e.created_at))}</span>
+    <article class="article"><div class="meta"><span>${esc(e.language)}</span>${dirLabel(e.direction) ? `<span>${dirLabel(e.direction)}</span>` : ""}<span>${esc(e.model || e.provider || "")}</span><span>${esc(fmtDate(e.created_at))}</span>
       <button class="link danger push" data-delex="${e.id}">delete</button></div><div class="prose">${md(e.body)}</div></article>`;
   let saved = explanations.slice();
   const drawSaved = () => {
@@ -2323,13 +2329,41 @@ function setupFeelingTools(song) {
 }
 
 /* ---------- Explain ---------- */
+// The way the explanation should go. The ids match prompts.js on the server.
+const DIRS = [
+  { id: "feeling", label: "The feeling", hint: "What the song says and how it feels." },
+  { id: "story", label: "The story", hint: "Who, what happened, and how it ends." },
+  { id: "lines", label: "Line by line", hint: "Images, double meanings and why these words." },
+  { id: "me", label: "About me", hint: "Read the song next to something in your life.", ask: "What’s going on with you? e.g. 我刚搬到一个新城市，有点想家" },
+  { id: "another", label: "Another reading", hint: "A different way to hear it, backed by the lyrics." },
+  { id: "custom", label: "My own angle", hint: "Tell the AI which way to take it.", ask: "e.g. 从女生的角度讲 / Is this about family?" },
+];
+const NOTE_MAX = 100;
+const DIR = { songId: null, id: "feeling", note: "" }; // kept while the page is rebuilt; a different song starts fresh
+const dirLabel = (id) => DIRS.find((d) => d.id === id)?.label || "";
+function setDirection(id) {
+  DIR.id = id;
+  const d = DIRS.find((x) => x.id === id);
+  document.querySelectorAll("#dirseg button").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.dir === id)));
+  $("dirhint").textContent = d.ask ? `${d.hint} It is sent to your AI provider.` : d.hint;
+  $("dirnote").hidden = !d.ask;
+  if (d.ask) { $("dirnote").placeholder = d.ask; $("dirnote").setAttribute("aria-label", d.hint); }
+}
+function setupDirections(songId) {
+  if (DIR.songId !== Number(songId)) Object.assign(DIR, { songId: Number(songId), id: "feeling", note: "" }); // the route gives a string, a reload gives a number
+  $("dirnote").value = DIR.note;
+  $("dirnote").oninput = () => (DIR.note = $("dirnote").value);
+  $("dirnote").onkeydown = (e) => { if (e.key === "Enter" && !e.isComposing && !ctrl) $("explain").click(); };
+  document.querySelectorAll("#dirseg button").forEach((b) => (b.onclick = () => setDirection(b.dataset.dir)));
+  setDirection(DIR.id);
+}
 let ctrl = null; // current explain request, so it can be stopped
 const LIVE = { songId: null, html: "", stat: "" }; // what the live block currently shows, so a page rebuild can't lose it
 const setLive = (songId, html, stat) => { LIVE.songId = songId; LIVE.html = html; LIVE.stat = stat ?? LIVE.stat; if ($("live")) $("live").innerHTML = html; if (stat != null && $("exstat")) $("exstat").textContent = stat; };
 // The answer stopped half-way: tell the person what happened, show what did arrive, and offer the next step.
 let INTERRUPTED = null;
 function showInterrupted(song, partial, reason) {
-  INTERRUPTED = { song, partial, language: curLang };
+  INTERRUPTED = { song, partial, language: curLang, direction: DIR.id };
   const html = `<div class="interrupted" role="alert"><b>The explanation stopped before it was finished</b>
       <p>${esc(reason)}</p>
       <p class="mono">${partial ? "What was written so far is shown below. It has not been saved." : "Nothing was written."}</p>
@@ -2339,6 +2373,8 @@ function showInterrupted(song, partial, reason) {
 async function explain(song) {
   if (ctrl) { ctrl.abort(); return; } // button acts as Stop while running
   if (!hasAI()) { toast("Connect an AI model first.", "err"); openSettings(true); return; }
+  const direction = DIR.id, note = DIR.note.trim();
+  if (DIRS.find((d) => d.id === direction)?.ask && !note) { toast("Write a line first, so the AI knows your angle.", "err"); $("dirnote")?.focus(); return; }
   const mine = (ctrl = new AbortController());
   const btn = $("explain");
   btn.textContent = "Stop"; btn.classList.add("stop");
@@ -2346,7 +2382,7 @@ async function explain(song) {
   setLive(song.id, `<div class="article"><div class="sk" style="height:26px;width:60%;margin-bottom:22px"></div><div class="sk" style="height:12px;margin:12px 0"></div><div class="sk" style="height:12px;width:92%;margin:12px 0"></div><div class="sk" style="height:12px;width:76%;margin:12px 0"></div></div>`, "Finding the lyrics and what listeners say…");
   let text = "";
   try {
-    const r = await api("POST", `/api/songs/${song.id}/explain`, { language: curLang }, mine.signal);
+    const r = await api("POST", `/api/songs/${song.id}/explain`, { language: curLang, direction, note }, mine.signal);
     if (!r.ok) throw new Error((await r.json()).error);
     const reader = r.body.getReader(), dec = new TextDecoder();
     for (;;) {
